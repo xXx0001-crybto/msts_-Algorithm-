@@ -1,0 +1,245 @@
+# MTSP-MD Project — Mission One Summary
+
+## The Research Paper
+
+We are working on implementing and reproducing the results from:
+
+**"The Multi-visit Traveling Salesman Problem with Multi-Drones (MTSP-MD)"**
+- Published in: Transportation Research Part C, Volume 128 (2021), Article 103172
+- Authors: Zhihao Luo, Mark Poon, Zhenzhen Zhang, Zhong Liu, Andrew Lim
+- Institutions: National University of Singapore, Tongji University, National University of Defense Technology
+
+---
+
+## What the Paper Is About
+
+The paper solves a **last-mile delivery optimization problem** where:
+- A **single truck** carries a fleet of **multiple drones**
+- The truck and drones work together to deliver packages to all customers
+- The **objective is to minimize makespan** — the total time for both the truck and all drones to serve every customer and return to the depot
+
+The problem has three interconnected sub-problems:
+1. **Drone routing** — each drone trip must respect battery capacity (θ) and payload capacity (Q)
+2. **Truck routing** — a Traveling Salesman Problem with precedence constraints
+3. **Synchronization** — the truck must be at the right place at the right time to launch and retrieve drones
+
+### Key Features of the Problem
+- Each drone can deliver to **multiple customers per flight** (multi-visit)
+- The truck can carry and operate **multiple drones simultaneously**
+- Drones can be launched and retrieved at any customer node or the depot
+- Drone energy consumption depends on **flight time, drone self-weight, and payload** (which decreases after each delivery)
+- Drones can arrive early at retrieval nodes and **hover** waiting for the truck — but hovering consumes battery
+- The truck must **wait** at a retrieval node if a drone arrives late
+
+### Energy Model (Critical — Paper Equations a1, a2, a3)
+```
+Flight energy:  P^F_ij = α × (w^U + w^U_i) × t^U_ij
+Service energy: P^S_i  = α × (w^U + w_i + w^U_i) × s^U_i
+Hover energy:   P^T    = α × w^U × t^H
+```
+Where:
+- `α` = energy consumption rate
+- `w^U` = drone self-weight
+- `w^U_i` = payload carried when **leaving** node i (decreases after each delivery)
+- `w_i` = weight of package for customer i
+- `t^U_ij` = drone travel time between nodes i and j
+- `s^U_i` = drone service time at customer i
+- `t^H` = hovering duration
+
+### Drone Profiles Used in the Paper (Table 7)
+| Profile | Max Payload Q | Drone Weight w^U | Battery θ | Energy Rate α | Speed v |
+|---------|--------------|-----------------|-----------|---------------|---------|
+| L (Low) | 35 | 5 | 800 | 1 | 2.0 |
+| M (Medium) | 55 | 5 | 1200 | 1 | 2.5 |
+| H (High) | 80 | 5 | 1600 | 1 | 3.0 |
+
+### Test Instances
+- Derived from **Solomon's benchmark instances**: C101, R101, RC101
+- Customer sizes: n = 8, 10, 25, 50, 100
+- Drone fleet sizes: R = 1, 2, 3, 4
+- Instance naming convention: `n-R-T-XXXXX`
+  - Example: `4-M-RC101` = 25 customers, 4 drones, Medium profile, RC101 instance
+
+### Paper's Algorithm: Multi-Start Tabu Search (MSTS)
+The paper proposes a heuristic called MSTS with the following components:
+1. **Construction**: Route-first, drone-second approach
+2. **Tabu Search**: 9 neighborhood operators (relocate/swap across truck and drone schedules)
+3. **Two-level solution evaluation**:
+   - Drone-level: Segment-based O(1) feasibility check (payload + battery)
+   - Solution-level: Critical Path Method (CPM) on a modified Directed Acyclic Graph (DAG)
+4. **Key parameters** (tuned by paper): tabu tenure μ=11, ρ_LB=20, ϕ=0.73, ωmsts=300
+
+### Paper's Key Results (Our Baseline to Match)
+From Table 9 and Table 10 of the paper:
+- Matches optimal (CPLEX) solutions on all n=8 instances
+- Finds 27/36 best solutions on n=10 instances
+- Example targets we must reproduce:
+
+| Instance | Paper C_BSF |
+|----------|-------------|
+| 4-M-RC101 (n=25) | 165.73 |
+| 4-H-RC101 (n=25) | 140.67 |
+| 2-M-R101  (n=25) | 198.25 |
+| 1-L-C101  (n=25) | 219.20 |
+
+> Note: The n=25 results are in Table 10. Make sure to match the correct table when comparing.
+
+---
+
+## Our Mission — Mission One
+
+**Goal: Implement the MSTS algorithm from the paper in C and reproduce results that are close to or match those reported in the paper.**
+
+### What We Have Done So Far
+
+A teammate started the implementation in C before me. His code had several critical bugs that caused results to be approximately **2× too high** compared to the paper across all instances.
+
+**I have now fixed the code.** The fixed file is attached (`msts_fixed.c`).
+
+### Bugs That Were Found and Fixed
+
+#### Critical Bugs (caused ~2× error)
+1. **Energy model was wrong** — teammate's code loaded total payload upfront then subtracted, but the paper requires energy to be computed with the payload that the drone is *currently carrying* at each leg (which decreases after each delivery)
+2. **Synchronization logic was wrong** — code was rejecting valid solutions where the drone arrives at retrieval node before the truck. The correct behavior is: drone can arrive early and hover, truck waits for late drone
+3. **Makespan cascading delay missing** — when the truck waits for a drone at a retrieval node, this delays all subsequent truck stops. This cascading effect was not being computed, so makespan was calculated incorrectly
+
+#### Other Bugs Fixed
+4. Construction was only assigning ~5% of customers to drones (should be ~73% per paper parameter ϕ=0.73)
+5. Drone profiles L/M/H were hardcoded — now configurable via command line argument
+6. Only 5 starts instead of paper's 10, with weak termination criterion
+7. Tabu list was tracking array position indices instead of actual customer arc IDs
+8. Random truck route construction replaced with greedy nearest-neighbor
+9. Added 2-opt post-processing for drone trip sequences (paper acknowledges sub-optimal trips exist)
+
+---
+
+## The Attached Code: `msts_fixed.c`
+
+### How to Compile
+```bash
+gcc -O2 -o msts_fixed msts_fixed.c -lm
+```
+
+### How to Run
+```bash
+./msts_fixed <solomon_file> <num_drones> <profile L|M|H> <num_customers>
+
+# Examples matching paper instances:
+./msts_fixed RC101.txt 4 M 25    # instance 4-M-RC101, n=25
+./msts_fixed RC101.txt 4 H 25    # instance 4-H-RC101, n=25
+./msts_fixed C101.txt  1 L 8     # instance 1-L-C101,  n=8
+./msts_fixed R101.txt  2 M 10    # instance 2-M-R101,  n=10
+```
+
+### Code Structure
+```
+msts_fixed.c
+├── Data Structures       — Node, Problem, DroneTrip, Solution, EvalResult, TabuList
+├── Problem Setup         — problem_create(), set_drone_profile(), problem_compute_matrices()
+├── Energy Model          — compute_trip_segment()  ← FIX 1
+├── Solution Evaluation   — evaluate_solution()     ← FIX 2 & 3
+├── Construction          — build_greedy_truck_route(), assign_customers_to_drones()  ← FIX 4 & 8
+├── 2-opt Post-process    — two_opt_drone_trip()    ← FIX 9
+├── Neighborhood Ops      — op_truck_swap(), op_truck_relocate(), op_truck_to_drone(),
+│                           op_drone_to_truck(), op_truck_drone_swap()
+├── Tabu Search           — tabu_search()           ← FIX 6 & 7
+├── MSTS Main Loop        — msts()                  ← FIX 6
+└── Input/Output          — read_solomon(), print_solution(), main()  ← FIX 5
+```
+
+---
+
+## What Still Needs to Be Done
+
+### Priority 1 — Verify Results Against Paper
+- Run the code on ALL Solomon instances and compare output against paper Tables 8, 9, 10
+- Run each instance 10 times (as paper does) and compute both C_BSF and C_avg
+- The goal is to match the paper's results across ALL combinations:
+  - 3 Solomon instances (C101, R101, RC101)
+  - 4 drone fleet sizes (R = 1, 2, 3, 4)
+  - 3 drone profiles (L, M, H)
+  - 6 customer sizes (n = 8, 10, 25, 50, 100)
+  - Total = 216 test cases
+
+### Priority 2 — Identify and Fix Remaining Gaps
+- If results are still off, the most likely remaining issues are:
+  - The DAG/CPM evaluation is simplified — the paper uses a full modified DAG with split arrival/departure nodes
+  - The drone trip assignment during construction may need further tuning
+  - The neighborhood operators may need to be expanded to cover all 9 from the paper
+
+### Priority 3 — Benchmark Against All Paper Instances
+- Test all combinations: 3 instances × 4 drone sizes × 3 profiles × 6 customer sizes = 216 test cases
+- Format results in a table matching paper's Table 9 and Table 10
+- Compute gap percentage: `GAP = (our_result - paper_result) / paper_result × 100%`
+
+### Priority 4 — Code Quality
+- Add proper error handling for edge cases
+- Add timing output (paper reports average time to best solution)
+- Ensure deterministic behavior with fixed random seeds for reproducibility
+
+---
+
+## Important Notes for Implementation
+
+1. **Service times**: For C101 instances, the paper changes service times from 90 to 10. The code detects this automatically.
+
+2. **Depot is node 0**, customers are nodes 1 to n. This matches Solomon format.
+
+3. **Truck speed = 1.0** for all instances, so truck travel time equals Euclidean distance.
+
+4. **Drone cannot return to the same node it launched from** (launch node ≠ retrieval node).
+
+5. **All drones on the truck depart simultaneously** from a launch node when the truck departs.
+
+6. **Battery is replaced** (fully recharged) each time a drone returns to the truck.
+
+7. **The paper runs MSTS 10 times** with different random seeds and reports both best (C_BSF) and average (C_avg) cost.
+
+---
+
+## Question for You
+
+Before we proceed, please ask me:
+
+**"Do you have the Solomon benchmark data files (C101.txt, R101.txt, RC101.txt)? If yes, please provide them so we can run the code and compare results against the paper. If not, I can help you download or generate them."**
+
+We cannot test or validate the code without these files.
+
+---
+
+## Reference Results We Are Trying to Match
+
+All results below are from the paper and must be reproduced as closely as possible.
+
+### Table 8 — Small Instances (n=8, n=10): MSTS vs CPLEX
+The paper reports that MSTS matches CPLEX optimal on all n=8 instances
+and finds 27/36 best solutions on n=10 instances.
+Our code must achieve the same level of accuracy.
+
+### Table 9 — Detailed Small Instance Results
+The paper reports C_BSF and C_avg for every combination of
+n ∈ {8,10}, R ∈ {1,2,3,4}, profile ∈ {L,M,H}, instance ∈ {C101,R101,RC101}.
+Our results must match these values with a gap (GAP_CPLEX) as close to 0% as possible.
+
+### Table 10 — Medium and Large Instances (n=25, 50, 100)
+
+**n = 25:**
+| Instance | R=1 | R=2 | R=3 | R=4 |
+|----------|-----|-----|-----|-----|
+| L-C101 | 219.20 | 171.74 | 146.45 | 140.61 |
+| L-R101 | 305.65 | 232.23 | 194.64 | 170.65 |
+| L-RC101 | 295.05 | 248.78 | 226.93 | 214.10 |
+| M-C101 | 207.05 | 150.66 | 119.33 | 106.24 |
+| M-R101 | 285.93 | 198.25 | 160.99 | 134.44 |
+| M-RC101 | 272.46 | 207.12 | 187.87 | 165.73 |
+| H-C101 | 199.26 | 141.15 | 113.81 | 94.19 |
+| H-R101 | 261.76 | 187.61 | 147.62 | 121.35 |
+| H-RC101 | 258.26 | 193.33 | 162.90 | 140.67 |
+
+**n = 50 and n = 100** results are also in Table 10 of the paper.
+All of these must be reproduced — not just selected instances.
+
+### Acceptable Gap
+The paper itself reports a GAP_MSTS_avg of less than 1% for most small instances.
+For medium and large instances, our C_BSF should be within 5% of the paper's reported C_BSF.
+Any result more than 10% above the paper's value indicates a remaining bug.

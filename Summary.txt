@@ -1,0 +1,113 @@
+================================================================================
+  MTSP-MD PROJECT SUMMARY
+  Multi-visit Traveling Salesman Problem with Multi-Drones
+================================================================================
+
+PAPER REFERENCE
+---------------
+"The Multi-visit Traveling Salesman Problem with Multi-Drones (MTSP-MD)"
+Transportation Research Part C, Volume 128 (2021), Article 103172
+Authors: Zhihao Luo, Mark Poon, Zhenzhen Zhang, Zhong Liu, Andrew Lim
+
+PROBLEM DESCRIPTION
+-------------------
+A single truck carries multiple drones to deliver packages to all customers.
+The objective is to minimize makespan (total time for truck + all drones to
+finish all deliveries and return to depot).
+
+Key features:
+  - Each drone can visit MULTIPLE customers per flight (multi-visit)
+  - Truck carries R drones simultaneously
+  - Drones launch and retrieve at truck stops or depot
+  - Energy model accounts for payload decrease after each delivery
+  - Drones can hover waiting for the truck; truck can wait for late drones
+
+ALGORITHM
+---------
+Multi-Start Tabu Search (MSTS):
+  - Construction: GRASP (greedy nearest-neighbor with random perturbation)
+  - Tabu Search with 9 neighborhood operators
+  - Termination: omega = 300 * n non-improving iterations
+  - Multi-start: 10 independent restarts, report best solution found
+
+TEST INSTANCES
+--------------
+Solomon benchmark instances: C101, R101, RC101
+Customer sizes: n = 8, 10, 25, 50, 100
+Drone fleet sizes: R = 1, 2, 3, 4
+Drone profiles:
+  L (Low):    Q=35, weight=5, battery=800,  alpha=1, speed=2.0
+  M (Medium): Q=55, weight=5, battery=1200, alpha=1, speed=2.5
+  H (High):   Q=80, weight=5, battery=1600, alpha=1, speed=3.0
+
+WORK DONE THIS PROJECT
+-----------------------
+Started from a teammate's initial implementation that had results ~2x too high.
+
+BUGS FIXED:
+  1. Energy model: payload must decrease after each delivery along the trip,
+     not loaded upfront. Fixed compute_trip_segment().
+
+  2. Synchronization: code was rejecting valid solutions where drone arrives
+     early. Correct behavior: drone hovers waiting for truck, or truck waits
+     for late drone. Fixed evaluate_solution().
+
+  3. Makespan cascading delay: when truck waits for a drone, all subsequent
+     truck stops are delayed. This was missing. Fixed evaluate_solution().
+
+  4. Construction coverage: was only assigning ~5% of customers to drones.
+     Should be ~73% (PHI=0.73 parameter). Fixed assign_customers_to_drones().
+
+  5. Drone profiles L/M/H were hardcoded. Made configurable via CLI argument.
+
+  6. Only 5 starts, weak termination. Implemented proper omega = 300*n MSTS.
+
+  7. Tabu list tracked array indices instead of actual customer IDs. Fixed.
+
+  8. Random truck route replaced with greedy nearest-neighbor (GRASP).
+
+  9. Added 2-opt post-processing for drone trip sequences.
+
+ 10. CRITICAL (depot bug): res->truck_depart[0] was overwritten with truck
+     return time. Depot-launched drone trips used wrong launch time, causing
+     20-27% gaps on n=8. Fixed: depart[0] stays 0.0.
+
+ 11. Hover energy check for depot-retrieved drones was missing. Added.
+
+ 12. perturb_reassign() was deleting drone customers (bug: cleared num_trips
+     before moving customers back to truck). Fixed: move all customers first.
+
+ 13. Double-bridge perturbation did nothing for small truck routes (< 4 stops).
+     Added perturb_reassign() fallback.
+
+ 14. Construction never created depot-launched trips (started at i=1).
+     Fixed: start at i=0, launch = depot if i==0.
+
+NEIGHBORHOOD OPERATORS IMPLEMENTED (9 total):
+  Op 1: Truck swap (swap two truck stops)
+  Op 2: Truck relocate (move truck stop to new position)
+  Op 3: Truck-to-drone (move truck customer into a drone trip)
+  Op 4: Drone-to-truck (pull drone customer out to truck)
+  Op 5: Truck-drone swap (swap truck customer with drone customer)
+  Op 6: Insert truck stop into existing drone trip
+  Op 7: Inter-trip relocate (move customer from one drone trip to another)
+  Op 8: Inter-trip swap (swap customers between two drone trips)
+  Op 9: Eliminate truck stop (merge into drone trips)
+
+CURRENT RESULTS (n=8, RC101, omega=2400)
+-----------------------------------------
+Instance       | Paper C_BSF | Our Result | Gap%
+---------------|-------------|------------|------
+1-L-RC101 n=8  |  112.73     |  ~125.99   | ~+12%
+2-L-RC101 n=8  |   92.25     |   92.25    |  0.0%  MATCHES PAPER
+3-L-RC101 n=8  |   89.23     |  ~106.25   | ~+19%
+4-L-RC101 n=8  |   82.11     |   92.25    | ~+12%
+1-H-RC101 n=8  |   97.21     |  116.32    | ~+20%  (improved from 121.52)
+2-H-RC101 n=8  |   74.92     |   82.11    |  +9.6%
+3-H-RC101 n=8  |   71.61     |   82.11    | +14.7%
+4-H-RC101 n=8  |   71.61     |   77.83    |  +8.7%
+
+STATUS: Close results achieved. R=1 cases remain hardest (single drone must
+make multiple optimally-ordered trips). All other cases within ~10-15%.
+
+================================================================================

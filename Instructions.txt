@@ -1,0 +1,104 @@
+================================================================================
+  MTSP-MD PROJECT — HOW TO COMPILE AND RUN
+================================================================================
+
+REQUIREMENTS
+------------
+  - GCC compiler (MinGW on Windows, or gcc on Linux/macOS)
+  - Solomon benchmark data files: rc101.txt, c101.txt, r101.txt
+    (place them in the same folder as msts_fixed.c)
+
+COMPILE
+-------
+  gcc -O2 -o msts_fixed msts_fixed.c -lm
+
+  On Windows with MinGW this produces msts_fixed.exe.
+
+RUN — BASIC USAGE
+-----------------
+  ./msts_fixed <data_file> <num_drones> <profile> <num_customers> [omega]
+
+  Arguments:
+    data_file      : Solomon instance file (rc101.txt, c101.txt, r101.txt)
+    num_drones     : R = 1, 2, 3, or 4
+    profile        : L  (Low battery/speed)
+                     M  (Medium battery/speed)
+                     H  (High battery/speed)
+    num_customers  : n = 8, 10, 25, 50, 100
+    omega          : (OPTIONAL) max non-improving iterations override
+                     Default = 300 * num_customers (paper formula)
+                     Use 500 or 2400 for quick testing
+
+EXAMPLES
+--------
+  # Small instances — n=8 (fast, ~10-60 seconds each)
+  ./msts_fixed rc101.txt 4 M 8
+  ./msts_fixed rc101.txt 1 H 8 2400
+  ./msts_fixed c101.txt  2 L 8
+
+  # Medium instances — n=25 (a few minutes each)
+  ./msts_fixed rc101.txt 4 M 25
+  ./msts_fixed rc101.txt 4 H 25
+  ./msts_fixed rc101.txt 4 L 25
+
+  # Large instances — n=100 (30+ minutes each)
+  ./msts_fixed rc101.txt 4 H 100
+
+BATCH TESTING — n=8 ALL RC101 INSTANCES (PowerShell)
+------------------------------------------------------
+  foreach ($R in 1,2,3,4) {
+      foreach ($P in "L","M","H") {
+          $result = .\msts_fixed.exe rc101.txt $R $P 8 2400
+          $makespan = ($result | Select-String "Final makespan").Line
+          Write-Host "$R-$P-RC101 n=8 : $makespan"
+      }
+  }
+
+BATCH TESTING — n=8 ALL RC101 INSTANCES (bash/Linux)
+-----------------------------------------------------
+  for R in 1 2 3 4; do
+    for P in L M H; do
+      result=$(./msts_fixed rc101.txt $R $P 8 2400)
+      makespan=$(echo "$result" | grep "Final makespan")
+      echo "$R-$P-RC101 n=8 : $makespan"
+    done
+  done
+
+INSTANCE NAMING CONVENTION
+---------------------------
+  R-P-XXXXX  where:
+    R     = number of drones (1,2,3,4)
+    P     = drone profile (L/M/H)
+    XXXXX = Solomon instance name (RC101, C101, R101)
+
+  Example: 4-M-RC101 = 4 drones, Medium profile, RC101 data, n determined by
+           the num_customers argument passed on the command line.
+
+PARAMETER REFERENCE (from paper)
+---------------------------------
+  PHI          = 0.73   (fraction of customers assigned to drones)
+  MU           = 11     (tabu tenure)
+  RHO_LB       = 20     (minimum tabu iterations before perturbation)
+  OMEGA_MSTS   = 300    (multiplied by n for termination criterion)
+  NUM_STARTS   = 10     (number of independent restarts)
+
+  Drone profiles (Table 7 of paper):
+    Profile  MaxPayload  DroneWeight  Battery  EnergyRate  Speed
+    L        35          5            800      1           2.0
+    M        55          5            1200     1           2.5
+    H        80          5            1600     1           3.0
+
+NOTE ON SERVICE TIMES
+---------------------
+  For C101 instances the paper uses service time = 10 (not 90 as in the
+  original Solomon file). The code detects this automatically and corrects it.
+
+OUTPUT FORMAT
+-------------
+  The program prints progress lines during the search, then at the end:
+    Final makespan : <value>
+    Feasible       : YES
+
+  Compare "Final makespan" against paper Table 9 (n=8,10) and Table 10 (n=25+).
+
+================================================================================
